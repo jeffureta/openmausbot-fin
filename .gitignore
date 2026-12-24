@@ -1,0 +1,25 @@
+# Private financial data (MUST live outside repo, guarded here as well)
+*.db
+*.db-journal
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+*.csv
+*.ofx
+*.qif
+*.pdf
+.env
+.env.*
+handoff/
+redact_names.txt
+
+# Python & tooling
+.venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+dist/
+build/
+.DS_Store
