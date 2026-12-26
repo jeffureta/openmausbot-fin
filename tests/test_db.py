@@ -6,8 +6,12 @@ from fin.db import (
     init_db,
     record_ingest_check,
     register_source_file,
+    get_or_create_account,
+    commit_reconciled_draft,
     DuplicateSourceFileError,
 )
+from fin.parsers import StatementDraft, TransactionRow
+from fin.reconcile import reconcile
 
 
 class TestDb(unittest.TestCase):
@@ -70,6 +74,70 @@ class TestDb(unittest.TestCase):
             (check_id,),
         ).fetchone()
         self.assertEqual(tuple(row), (10000, -2500, 7500, 1, 0))
+
+    def test_get_or_create_account_is_idempotent(self) -> None:
+        id1 = get_or_create_account(self.conn, name="Monzo", account_type="cash", currency="GBP")
+        id2 = get_or_create_account(self.conn, name="Monzo", account_type="cash", currency="GBP")
+        self.assertEqual(id1, id2)
+
+    def test_commit_reconciled_draft_persists_all_tables_atomically(self) -> None:
+        draft = StatementDraft(
+            sha256="sha-commit-1",
+            filename="stmt.json",
+            parser="antigravity_gemini",
+            currency="GBP",
+            opening_minor=10000,
+            closing_minor=7500,
+            transactions=[
+                TransactionRow("2026-12-01", -2500, "GBP", "Tesco", "Groceries"),
+            ],
+        )
+        result = reconcile(draft)
+        self.assertTrue(result.passed)
+
+        summary = commit_reconciled_draft(
+            self.conn,
+            draft=draft,
+            result=result,
+            account_name="Monzo",
+            account_type="cash",
+        )
+        self.assertEqual(summary["cashflows_inserted"], 1)
+        cf_count = self.conn.execute("SELECT COUNT(*) FROM cashflows").fetchone()[0]
+        self.assertEqual(cf_count, 1)
+
+        with self.assertRaises(DuplicateSourceFileError):
+            commit_reconciled_draft(
+                self.conn,
+                draft=draft,
+                result=result,
+                account_name="Monzo",
+                account_type="cash",
+            )
+
+    def test_commit_reconciled_draft_rejects_failed_reconciliation(self) -> None:
+        bad_draft = StatementDraft(
+            sha256="sha-bad-1",
+            filename="bad.json",
+            parser="antigravity_gemini",
+            currency="GBP",
+            opening_minor=10000,
+            closing_minor=9999,
+            transactions=[
+                TransactionRow("2026-12-01", -2500, "GBP", "Tesco", "Groceries"),
+            ],
+        )
+        result = reconcile(bad_draft)
+        self.assertFalse(result.passed)
+        with self.assertRaises(ValueError):
+            commit_reconciled_draft(
+                self.conn,
+                draft=bad_draft,
+                result=result,
+                account_name="Monzo",
+                account_type="cash",
+            )
+        self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM source_files").fetchone()[0], 0)
 
 
 if __name__ == "__main__":

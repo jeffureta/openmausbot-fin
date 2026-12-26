@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "openmausbot-fin"
-version = "0.1.0"
-description = "Local-only, zero-LLM-on-Mac personal finance engine with iPhone 15 Gemma (Google AI Edge Gallery) handoff, exact Decimal math, and penny-exact reconciliation."
+version = "2.0.0"
+description = "Local-only, zero-dependency personal finance engine v2 with Antigravity Fail-Closed Privacy Gate, exact Decimal math, and penny-exact reconciliation."
 readme = "README.md"
 requires-python = ">=3.10"
 license = {text = "MIT"}
