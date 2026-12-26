@@ -11,8 +11,9 @@ from dataclasses import asdict
 from pathlib import Path
 
 from fin.parsers import StatementDraft, TransactionRow, decimal_to_minor, sha256_bytes
+from fin.privacy_gate import assert_safe_for_ai
 from fin.reconcile import ReconciliationResult, reconcile
-from fin.scrubber import scrub_pii
+from fin.scrubber import scrub_with_report
 
 
 EXTRACT_PROMPT_HEADER = """You are a strict financial statement extractor.
@@ -37,9 +38,12 @@ def build_handoff_payload(
     *,
     mode: str = "extract_transactions",
     names: list[str] | None = None,
-) -> dict[str, str]:
-    """Scrub PII and build a self-contained prompt payload for iPhone 15 Edge Gallery."""
-    scrubbed = scrub_pii(raw_text, names=names)
+) -> dict[str, object]:
+    """Scrub PII, enforce the fail-closed privacy gate, and build an AI prompt payload."""
+    report = scrub_with_report(raw_text, names=names)
+    scrubbed = report.scrubbed_text
+    assert_safe_for_ai(scrubbed, forbidden_terms=names)
+
     if mode == "extract_transactions":
         prompt = f"{EXTRACT_PROMPT_HEADER}{scrubbed}\n"
     elif mode == "explain_summary":
@@ -54,23 +58,25 @@ def build_handoff_payload(
     return {
         "mode": mode,
         "scrubbed_sha256": sha256_bytes(scrubbed.encode("utf-8")),
+        "redaction_counts": report.counts,
         "prompt": prompt,
     }
 
 
-def export_handoff_file(payload: dict[str, str], output_path: Path) -> Path:
-    """Write the pre-scrubbed handoff prompt to disk (ready to AirDrop to iPhone 15)."""
+def export_handoff_file(payload: dict[str, object], output_path: Path) -> Path:
+    """Write the pre-scrubbed handoff prompt to disk."""
     output_path.parent.mkdir(parents=True, exist_ok=True)
-    output_path.write_text(payload["prompt"], encoding="utf-8")
+    output_path.write_text(str(payload["prompt"]), encoding="utf-8")
     return output_path
 
 
-def import_gemma_json(
+def import_ai_json(
     json_text: str,
     *,
-    filename: str = "edge_gallery_handoff.json",
+    filename: str = "antigravity_ai.json",
+    parser: str = "antigravity_gemini",
 ) -> tuple[StatementDraft, ReconciliationResult]:
-    """Parse Gemma's JSON response and verify it to the exact penny."""
+    """Parse AI JSON response and verify it to the exact penny."""
     data = json.loads(json_text)
     currency = str(data.get("currency", "GBP")).upper()
     opening_minor = decimal_to_minor(data["opening_balance"])
@@ -88,7 +94,7 @@ def import_gemma_json(
     draft = StatementDraft(
         sha256=sha256_bytes(json_text.encode("utf-8")),
         filename=filename,
-        parser="edge_gallery_gemma",
+        parser=parser,
         currency=currency,
         opening_minor=opening_minor,
         closing_minor=closing_minor,
@@ -96,6 +102,15 @@ def import_gemma_json(
     )
     result = reconcile(draft)
     return draft, result
+
+
+def import_gemma_json(
+    json_text: str,
+    *,
+    filename: str = "edge_gallery_handoff.json",
+) -> tuple[StatementDraft, ReconciliationResult]:
+    """Backward-compatible v1 wrapper for import_ai_json."""
+    return import_ai_json(json_text, filename=filename, parser="edge_gallery_gemma")
 
 
 def result_to_dict(result: ReconciliationResult) -> dict[str, object]:
